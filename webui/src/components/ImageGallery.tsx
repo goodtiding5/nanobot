@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { ImageLightbox } from "@/components/ImageLightbox";
 import { PendingEdgeOverlay, type PendingEdgeState } from "@/components/PendingEdgeOverlay";
-import { IMAGE_GAP, imageFrameRatio, layoutImageRows, signedImageDimensions, type ImageDimensions } from "@/lib/image-gallery-layout";
+import { IMAGE_GAP, imageFrameRatio, layoutImageRows, signedMediaDimensions, type ImageDimensions } from "@/lib/image-gallery-layout";
 import type { UIImage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +52,6 @@ function OverflowImageReference({
   );
 }
 
-/** A bounded, quiet preview; the viewer still contains every delivered image. */
 export function ImageGallery({ images, align = "left", size = "large", edgeState = "solid", onSealEnd }: {
   images: (UIImage & { referenceId?: string })[];
   align?: "left" | "right";
@@ -69,7 +68,7 @@ export function ImageGallery({ images, align = "left", size = "large", edgeState
   const viewable = images.filter((image) => image.url);
   const visible = images.slice(0, 4);
   const measured = visible.map(({ url }) => !url ? null
-    : url in dimensions ? dimensions[url] : signedImageDimensions(url));
+    : url in dimensions ? dimensions[url] : signedMediaDimensions(url));
   const ready = measured.every((image) => image !== undefined);
   const maxWidth = size === "large" ? 448 : 360;
   const maxHeight = visible.length === 1 ? (size === "large" ? 352 : 320) : (size === "large" ? 256 : 224);
@@ -218,7 +217,7 @@ export function ImageThumbnail({ image, size = "large", frame, single, onOpen, l
   const style: CSSProperties | undefined = frame ? { ...frame, position: "absolute" } : undefined;
   const unavailable = t("message.attachmentUnavailable");
   const edgeOverlay = <PendingEdgeOverlay state={edgeState} solidTone="media" onSealEnd={onSealEnd} />;
-  const intrinsic = frame ? undefined : signedImageDimensions(image.url) ?? signedImageDimensions(activeUrl);
+  const intrinsic = frame ? undefined : signedMediaDimensions(image.url) ?? signedMediaDimensions(activeUrl);
   const content = activeUrl && !failed ? <img src={activeUrl} alt={image.name ?? ""} width={intrinsic?.width} height={intrinsic?.height}
     loading={activeUrl.startsWith("data:") || activeUrl.startsWith("blob:") ? undefined : "lazy"} decoding="async" draggable={false}
     onLoad={(event) => {
@@ -241,7 +240,6 @@ export function ImageThumbnail({ image, size = "large", frame, single, onOpen, l
     className={cn(classes, "group cursor-zoom-in p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
       single && "overflow-visible before:absolute before:left-1/2 before:top-1/2 before:-translate-x-1/2 before:-translate-y-1/2 before:w-[max(100%,24px)] before:h-[max(100%,24px)]",
     )}>
-    {/* Clip the hover zoom, not the single image's transparent hit area. */}
     {single ? <span className="absolute inset-0 overflow-hidden rounded-[inherit]">{content}</span> : content}
     {overlay ? <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-xl font-medium text-white" aria-hidden>{overlay}</span> : null}
     {edgeOverlay}

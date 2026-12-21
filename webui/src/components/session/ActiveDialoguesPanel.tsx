@@ -216,8 +216,6 @@ function ToolbarControls({ controls, tabIndex, mobile = false, showGroupBy = tru
   const { t } = useTranslation();
   const groupOpen = controls.activeToolbarMenu === "group";
   const filterOpen = controls.activeToolbarMenu === "filter";
-  const filterMenuRef = useRef<HTMLDivElement>(null);
-  useLiquidGlass(filterMenuRef, { rim: "diagonal", refract: true, enabled: filterOpen });
 
   const filterCount = countActiveFilters(controls.filter);
   const facets = useMemo(
@@ -276,7 +274,7 @@ function ToolbarControls({ controls, tabIndex, mobile = false, showGroupBy = tru
             </button>
           </PopoverTrigger>
         </HoverHint>
-        <PopoverContent ref={filterMenuRef} align="end" sideOffset={6} collisionPadding={8} data-active-dialogue-submenu=""
+        <PopoverContent align="end" sideOffset={6} collisionPadding={8} data-active-dialogue-submenu=""
           data-testid="active-dialogues-filter-menu" aria-label={t("chat.activePanel.filter")}
           className="liquid-glass-panel host-no-drag z-50 w-[15rem] max-w-[calc(100vw-1rem)] p-1.5 text-popover-foreground">
           <div className="mb-1 flex items-center justify-between gap-2 border-b border-foreground/[0.08] px-2 pb-1.5 pt-0.5">
@@ -328,10 +326,6 @@ type PanelEntry =
   | { kind: "single"; item: ActiveDialogue }
   | { kind: "group"; tabKey: string; title: string; items: ActiveDialogue[]; reason: ActiveDialogue["reason"] };
 
-/**
- * Fold split-pane siblings into the slot of the earliest-joined session in the group,
- * preserving append-only order stability for all top-level rows.
- */
 function groupActiveDialogues(items: readonly ActiveDialogue[]): PanelEntry[] {
   const counts = new Map<string, number>();
   for (const item of items) {
@@ -775,7 +769,6 @@ function GroupRowSummary({ group }: { group: ActiveDialogueGroup }) {
   </>;
 }
 
-/** Coordinates single-open desktop group submenus with a diagonal pointer grace polygon. */
 function useDimensionSubmenu(controls: ViewControls) {
   const [openGroup, setOpenGroup] = useState<{ id: string; focusFirst: boolean; pinnedOpen: boolean } | null>(null);
   const ctrlRef = useRef(controls);
@@ -1088,7 +1081,7 @@ function FloatingPanel({ position, onMove, onUnpin, gripRef, controls, ...action
         className={cn(floatingPanelHeaderClassName, "touch-none cursor-grab select-none active:cursor-grabbing")}
         {...dragHandle}
       >
-        <HoverHint content={t("chat.activePanel.move")}>
+        <HoverHint content={t("chat.activePanel.move")} showOnFocus>
           <button ref={gripRef} type="button" aria-label={t("chat.activePanel.move")}
             aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" onKeyDown={onGripKeyDown}
             className={cn(control, "cursor-grab active:cursor-grabbing")}>
@@ -1146,9 +1139,8 @@ function Panel({ items, activeKey, visibleKeys, allowAutoPin = true, onSelectSes
     if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
   }
   const setOpen = useCallback((nextOpen: boolean) => {
-    // Radix restores focus after closing; remember if this was only a preview.
     setPanel(last => nextOpen ? { open: nextOpen, preview: false } : { ...last, open: nextOpen });
-    if (nextOpen) focusPopover(); // A preview can still be mounted during its exit animation.
+    if (nextOpen) focusPopover();
   }, []);
   const adoptPreview = useCallback(() => setPanel(last => last.open && last.preview ? { open: true, preview: false } : last), []);
   const closePreviewIfHovering = useCallback(() => setPanel(last => last.open && last.preview ? { ...last, open: false } : last), []);
@@ -1223,7 +1215,7 @@ function Panel({ items, activeKey, visibleKeys, allowAutoPin = true, onSelectSes
     )}
   </button>;
 
-  // Explicit tab stops keep the desktop popover's actions reachable in WebKit.
+  // WebKit can skip the desktop popover's actions without explicit tab stops.
   const list = <PanelList controls={controls} items={items} activeKey={activeKey} visibleKeys={visibleKeys} mobile={mobile}
     mobileGroupId={mobileGroupId} onSelectMobileGroup={setMobileGroupId} tabIndex={mobile ? undefined : 0}
     onSelectSession={key => { setOpen(false); onSelectSession(key); }}
@@ -1291,7 +1283,7 @@ function Panel({ items, activeKey, visibleKeys, allowAutoPin = true, onSelectSes
         if (event.pointerType === "mouse" && !open) setPanel({ open: true, preview: true });
       }} onClick={event => {
         if (!open || !preview) return;
-        event.preventDefault(); // A click keeps an already previewed panel open.
+        event.preventDefault();
         setOpen(true);
       }}>{trigger}</PopoverTrigger>
       <PopoverContent ref={popoverRef} align="start" sideOffset={8} collisionPadding={8} aria-label={t("chat.activePanel.title")}
@@ -1301,7 +1293,6 @@ function Panel({ items, activeKey, visibleKeys, allowAutoPin = true, onSelectSes
         }}
         onCloseAutoFocus={event => { if (preview) event.preventDefault(); }}
         onInteractOutside={event => {
-          // Clicking the trigger adopts the preview; clicking portaled toolbars/submenus stays within the panel.
           if (event.target instanceof Node && (triggerRef.current?.contains(event.target)
             || (event.target instanceof Element && Boolean(event.target.closest("[data-active-dialogue-submenu]"))))) {
             event.preventDefault();
@@ -1309,7 +1300,6 @@ function Panel({ items, activeKey, visibleKeys, allowAutoPin = true, onSelectSes
         }}
         onFocusCapture={() => { if (open && preview) setOpen(true); }}
         className={cn(floatingPanelClassName, "liquid-glass-panel group/panel relative max-h-[var(--radix-popover-content-available-height)] overflow-visible data-[state=closed]:pointer-events-none",
-          // Keep the visual gap traversable even if the pointer stops halfway.
           "before:absolute before:inset-x-0 before:h-[8px] data-[side=bottom]:before:bottom-full data-[side=top]:before:top-full")}>
         <header className={cn(floatingPanelHeaderClassName, "ps-2.5")}>
           <span className={floatingPanelTitleClassName}>{t("chat.activePanel.title")}</span>

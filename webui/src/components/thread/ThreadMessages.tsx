@@ -12,11 +12,11 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/
 import { useFloatingPortal } from "@/components/ui/floating-portal";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { isAnswerClosed, leadingDisplayNoopCount, projectActivityTimeline, type TurnUnit } from "@/lib/activity-timeline";
+import { formatMessageHoverTime } from "@/lib/format-time";
 import { cn } from "@/lib/utils";
 import type { CliAppInfo, McpPresetInfo, RetryStatus, SlashCommand, UIMessage } from "@/lib/types";
 
 interface ThreadMessagesProps {
-  /** Only the primary list may act on the selected chat (never a nested subagent thread). */
   editScope?: string | null;
   historyComplete?: boolean;
   historyRows?: WeakMap<HTMLElement, HistoryRowIdentity>;
@@ -27,7 +27,6 @@ interface ThreadMessagesProps {
   temporary?: boolean;
   isStreaming?: boolean;
   activeTurnId?: string | null;
-  /** Optimistic or canonical active-turn start, in unix seconds. */
   runStartedAt?: number | null;
   retryStatus?: RetryStatus | null;
   hiddenUserMessageCount?: number;
@@ -62,8 +61,6 @@ export function assistantForkFlags(units: DisplayUnit[]): boolean[] {
       unit.type === "message"
       && (unit.message.kind === "compaction" || unit.message.kind === "turn_stopped")
     ) {
-      // Lifecycle notices are not assistant answers.
-      // They must neither expose nor displace the answer-level fork action.
       flags[i] = false;
       continue;
     }
@@ -85,8 +82,6 @@ function ThreadPromptInset() {
     const bar = shell?.querySelector<HTMLElement>(":scope > [data-workspace-topbar]");
     if (!viewport || !frame || !bar) return;
 
-    // The conversation need not be centered on the window (e.g. a docked preview).
-    // Size changes to either capsule group can matter even without a window resize.
     const capsules = () => Array.from(bar.querySelectorAll(".liquid-glass-capsule"));
     const update = () => {
       const { left, right } = column.getBoundingClientRect();
@@ -95,13 +90,10 @@ function ThreadPromptInset() {
         const bounds = control.getBoundingClientRect();
         return bounds.bottom > top && bounds.width > 0 && bounds.left < right && left < bounds.right;
       };
-      // Pinning Active topics changes the title's visibility without resizing it.
-      // Measure it separately so CSS can handle that change without a resize.
       const controls = capsules();
       const title = controls.find((control) => control.classList.contains("session-crumb-detail"));
       const overlay = bar.getBoundingClientRect().bottom > top;
       const titleOverlap = overlay && !!title && overlaps(title);
-      // A native window's drag surface can take hits between its controls as well.
       const obstructed = overlay && (
         getComputedStyle(bar).pointerEvents !== "none" || controls.some((control) => control !== title && overlaps(control))
       );
@@ -117,7 +109,7 @@ function ThreadPromptInset() {
     for (const element of [bar, frame, column]) observer.observe(element);
     for (const capsule of capsules()) {
       observer.observe(capsule);
-      observer.observe(capsule.parentElement!); // Optional capsules join or leave this group.
+      observer.observe(capsule.parentElement!);
     }
     return () => {
       observer.disconnect();
@@ -129,6 +121,9 @@ function ThreadPromptInset() {
 }
 
 const OFFSCREEN_RESIZE_SETTLE_MS = 120;
+const EMPTY_CLI_APPS: CliAppInfo[] = [];
+const EMPTY_MCP_PRESETS: McpPresetInfo[] = [];
+const EMPTY_SLASH_COMMANDS: SlashCommand[] = [];
 
 interface OffscreenLayoutMetrics {
   width: number;
@@ -183,9 +178,9 @@ export function ThreadMessages({
   runStartedAt = null,
   retryStatus = null,
   hiddenUserMessageCount = 0,
-  cliApps = [],
-  mcpPresets = [],
-  slashCommands = [],
+  cliApps = EMPTY_CLI_APPS,
+  mcpPresets = EMPTY_MCP_PRESETS,
+  slashCommands = EMPTY_SLASH_COMMANDS,
   forkBoundaryMessageCount = null,
   traceDetailScope = null,
   onLoadTraceDetails,
@@ -238,9 +233,6 @@ export function ThreadMessages({
     };
     const scheduleWidthFanOut = () => {
       if (layoutListenersRef.current.size === 0) return;
-      // Apply the leading discrete resize immediately (e.g. sidebar toggle or maximize)
-      // so offscreen placeholder height settles in the same frame without a delayed scroll shift,
-      // then coalesce subsequent rapid drag ticks until the burst settles.
       if (!inResizeBurst) {
         inResizeBurst = true;
         notifyListeners();
@@ -385,14 +377,63 @@ export function ThreadMessages({
     };
   }, []);
 
-  const [activeContextBlockKey, setActiveContextBlockKey] = useState<string | null>(null);
   const [openContextBlockKey, setOpenContextBlockKey] = useState<string | null>(null);
   if (!mobileActions && openContextBlockKey !== null) setOpenContextBlockKey(null);
+  const activeContextBlockKeyRef = useRef<string | null>(null);
+  const openContextBlockKeyRef = useRef<string | null>(openContextBlockKey);
+  openContextBlockKeyRef.current = openContextBlockKey;
+  const appliedContextBlockRef = useRef<{ key: string; element: HTMLElement } | null>(null);
+  const contextBlockElementsRef = useRef(new Map<string, HTMLElement>());
   const pointedContextBlockRef = useRef<string | null>(null);
-  const setContextBlockActive = useCallback((key: string | null) => {
-    setActiveContextBlockKey((current) => current === key ? current : key);
-    setOpenContextBlockKey((current) => current !== null && current !== key ? null : current);
+  const syncActiveContextBlockDom = useCallback(() => {
+    const nextKey = openContextBlockKeyRef.current ?? activeContextBlockKeyRef.current;
+    const nextElement = nextKey ? contextBlockElementsRef.current.get(nextKey) ?? null : null;
+    const applied = appliedContextBlockRef.current;
+    if (applied && (applied.key !== nextKey || applied.element !== nextElement)) {
+      applied.element.removeAttribute("data-context-block-active");
+      appliedContextBlockRef.current = null;
+    }
+    if (nextKey && nextElement) {
+      if (nextElement.getAttribute("data-context-block-active") !== "true") {
+        nextElement.setAttribute("data-context-block-active", "true");
+        for (const timeEl of nextElement.querySelectorAll<HTMLTimeElement>("time[data-message-hover-time]")) {
+          const parsed = Date.parse(timeEl.dateTime);
+          if (Number.isFinite(parsed)) {
+            const label = formatMessageHoverTime(parsed);
+            if (timeEl.textContent !== label) timeEl.textContent = label;
+          }
+        }
+      }
+      appliedContextBlockRef.current = { key: nextKey, element: nextElement };
+    }
   }, []);
+  const registerContextBlockElement = useCallback((key: string, element: HTMLElement | null) => {
+    const elements = contextBlockElementsRef.current;
+    if (element) {
+      elements.set(key, element);
+    } else {
+      const existing = elements.get(key);
+      if (existing) {
+        existing.removeAttribute("data-context-block-active");
+        elements.delete(key);
+      }
+      if (appliedContextBlockRef.current?.key === key) {
+        appliedContextBlockRef.current = null;
+      }
+    }
+    syncActiveContextBlockDom();
+  }, [syncActiveContextBlockDom]);
+  useLayoutEffect(() => {
+    syncActiveContextBlockDom();
+  }, [openContextBlockKey, syncActiveContextBlockDom]);
+  const setContextBlockActive = useCallback((key: string | null) => {
+    activeContextBlockKeyRef.current = key;
+    if (openContextBlockKeyRef.current !== null && openContextBlockKeyRef.current !== key) {
+      openContextBlockKeyRef.current = null;
+      setOpenContextBlockKey(null);
+    }
+    syncActiveContextBlockDom();
+  }, [syncActiveContextBlockDom]);
   const setContextBlockPointed = useCallback((key: string | null) => {
     pointedContextBlockRef.current = key;
     setContextBlockActive(key);
@@ -450,7 +491,6 @@ export function ThreadMessages({
           && next.message.kind === "turn_stopped"
             ? "stopped"
             : undefined;
-        // Track hover before the answer closes so a stationary pointer reveals Copy.
         const contextBlockKey = unit.type === "message" && unit.message.kind !== "compaction"
           ? `message-block-${unitKeys[index]}`
           : undefined;
@@ -514,11 +554,8 @@ export function ThreadMessages({
             activityOutcome={activityOutcome}
             suppressUnit={suppressUnit}
             contextBlockKey={contextBlockKey}
-            contextBlockActive={
-              contextBlockKey !== undefined
-              && contextBlockKey === (openContextBlockKey ?? activeContextBlockKey)
-            }
             contextBlockMenuOpen={contextBlockKey === openContextBlockKey}
+            registerContextBlockElement={registerContextBlockElement}
             deferOffscreenRender={deferOffscreenRender}
             observeOffscreen={observeOffscreen}
             getOffscreenLayoutMetrics={getOffscreenLayoutMetrics}
@@ -559,7 +596,6 @@ export function ThreadMessages({
             hasBodyBelow={false}
             retryStatus={retryStatus}
             startedAtMs={
-              // Match the activity timeline's prompt-based clock across the first output.
               pendingActivity.startedAtMs ?? (runStartedAt != null ? runStartedAt * 1000 : undefined)
             }
           />
@@ -595,7 +631,6 @@ function pendingTurnProjection(
   const prompt = messages[promptIndex];
   const hasVisibleOutput = messages.slice(promptIndex + 1).some((message) => {
     if (message.role === "user") return false;
-    // Assistant-only runs have no prompt boundary; only their own turn's rows count.
     if (activeTurnId && (message.turnId ? message.turnId !== activeTurnId : promptIndex < 0)) return false;
     return (
       message.content.trim().length > 0
@@ -629,8 +664,8 @@ interface ThreadDisplayUnitProps {
   activityOutcome?: "stopped";
   suppressUnit: boolean;
   contextBlockKey?: string;
-  contextBlockActive: boolean;
   contextBlockMenuOpen: boolean;
+  registerContextBlockElement: (key: string, element: HTMLElement | null) => void;
   deferOffscreenRender: boolean;
   observeOffscreen: (
     element: HTMLElement,
@@ -741,8 +776,8 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
   activityOutcome,
   suppressUnit,
   contextBlockKey,
-  contextBlockActive,
   contextBlockMenuOpen,
+  registerContextBlockElement,
   deferOffscreenRender,
   observeOffscreen,
   getOffscreenLayoutMetrics,
@@ -772,6 +807,12 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
     historyRows.set(element, scrollAnchor);
     return () => { historyRows.delete(element); };
   }, [historyRows, scrollAnchor]);
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (!element || !contextBlockKey) return;
+    registerContextBlockElement(contextBlockKey, element);
+    return () => { registerContextBlockElement(contextBlockKey, null); };
+  }, [contextBlockKey, registerContextBlockElement]);
   const measuredLayoutRef = useRef<{ height: number; width: number; fontSize: number } | null>(null);
   const placeholderHeightRef = useRef(0);
   const [nearViewport, setNearViewport] = useState(true);
@@ -782,15 +823,13 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
     if (!element || !deferOffscreenRender || interacted) return;
     return observeOffscreen(element, (entry) => {
       if (!entry.isIntersecting) {
-        const rectHeight = entry.boundingClientRect?.height;
-        const height = typeof rectHeight === "number" && rectHeight > 0
-          ? rectHeight
-          : element.getBoundingClientRect().height;
+        // Compact actions can change the row height between intersection sampling and delivery.
+        const { height, width } = element.getBoundingClientRect();
         if (height <= 0) return;
         const currentLayout = getOffscreenLayoutMetrics();
         measuredLayoutRef.current = {
           height,
-          width: currentLayout.width || element.getBoundingClientRect().width,
+          width: currentLayout.width || width,
           fontSize: currentLayout.fontSize,
         };
         placeholderHeightRef.current = height;
@@ -847,7 +886,6 @@ const ThreadDisplayUnit = memo(function ThreadDisplayUnit({
         data-user-prompt-id={userPromptId}
         data-search-hit-id={searchHitId}
         data-message-context-block={contextBlockKey}
-        data-context-block-active={contextBlockActive || undefined}
         onPointerEnter={(event) => {
           if (event.pointerType === "touch") return;
           onContextBlockActiveChange(contextBlockKey ?? null);
@@ -926,8 +964,8 @@ function threadDisplayUnitPropsEqual(
     && previous.activityOutcome === next.activityOutcome
     && previous.suppressUnit === next.suppressUnit
     && previous.contextBlockKey === next.contextBlockKey
-    && previous.contextBlockActive === next.contextBlockActive
     && previous.contextBlockMenuOpen === next.contextBlockMenuOpen
+    && previous.registerContextBlockElement === next.registerContextBlockElement
     && previous.deferOffscreenRender === next.deferOffscreenRender
     && previous.isTurnStreaming === next.isTurnStreaming
     && previous.runStartedAtMs === next.runStartedAtMs
@@ -1079,7 +1117,6 @@ export function unitKeysForDisplay(units: DisplayUnit[]): string[] {
 function scrollAnchorsForUnits(units: DisplayUnit[]): HistoryRowIdentity[] {
   const sourceKeys = units.map((unit) => {
     const messages = unit.type === "message" ? [unit.message] : unit.messages;
-    // Either edge of an activity cluster can survive when the other grows.
     const edges = messages.length > 1 ? [messages[0], messages[messages.length - 1]] : messages;
     const streams: HistoryRowSource[] = [];
     const sequences: HistoryRowSource[] = [];
@@ -1104,8 +1141,6 @@ function scrollAnchorsForUnits(units: DisplayUnit[]): HistoryRowIdentity[] {
   for (const base of bases) baseCounts.set(base, (baseCounts.get(base) ?? 0) + 1);
   return sourceKeys.map((sources, index) => ({
     sources: sources.filter((source) => sourceCounts.get(source.key) === 1),
-    // A sole turn/phase row can keep its live identity when replay replaces
-    // both its source id and sequence. Occurrence keys are unsafe otherwise.
     ...(bases[index].startsWith("turn-") && baseCounts.get(bases[index]) === 1
       ? { fallback: bases[index] } : {}),
   }));

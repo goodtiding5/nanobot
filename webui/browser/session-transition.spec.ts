@@ -1,4 +1,54 @@
 import { expect, test, type Page } from "@playwright/test";
+import { installArchiveCatalog } from "./archive-rows-fixture";
+
+test("moves the hero composer to the conversation when Enter follows typing immediately", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installArchiveCatalog(page);
+  let assignChat: (() => void) | undefined;
+  const sentTo: string[] = [];
+  await page.routeWebSocket("**/archive-events*", socket => socket.onMessage(raw => {
+    const frame = JSON.parse(String(raw)) as { type: string; request_id: string; chat_id: string };
+    if (frame.type === "new_chat") {
+      assignChat = () => socket.send(JSON.stringify({ event: "attached", chat_id: "new-topic", request_id: frame.request_id }));
+    }
+    if (frame.type === "message") sentTo.push(frame.chat_id);
+  }));
+  await page.goto("/#/overview");
+  await expect(page.getByTestId("mission-control-glass-panel")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const pause = await page.addStyleTag({ content: `
+    :root::view-transition-group(session-composer) { animation-play-state: paused; animation-delay: -50ms; }
+  ` });
+  const composer = page.locator("[data-active-composer] .thread-composer-surface");
+  const start = (await composer.boundingBox())!.y;
+  const position = () => page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement, "::view-transition-group(session-composer)");
+    return style.transform === "none" ? null : new DOMMatrix(style.transform).m42;
+  });
+  const input = composer.locator("textarea");
+  await input.fill("How does this work?");
+  const original = await input.elementHandle();
+  await page.keyboard.press("Enter");
+  await expect.poll(position).toBeGreaterThan(start);
+  await expect(page.getByTestId("thread-message-region")).toContainText("How does this work?");
+  await expect.poll(() => assignChat).toBeDefined();
+  assignChat!();
+  await expect.poll(() => sentTo).toEqual(["new-topic"]);
+  await expect(page).toHaveURL(/new-topic$/);
+  const mid = await position();
+  expect(mid).toBeGreaterThan(start);
+  expect(mid).toBeLessThan((await composer.boundingBox())!.y);
+  await pause.evaluate(style => { style.textContent = ""; });
+  await expect.poll(position).toBeNull();
+  expect(await input.evaluate((current, before) => current === before, original)).toBe(true);
+  await expect(input).toHaveValue("");
+  expect(sentTo).toEqual(["new-topic"]);
+  await input.fill("A follow-up for this topic");
+  await page.getByTestId("topbar-new-chat-button").click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(input).toHaveValue("");
+  expect(await original.evaluate(el => el.isConnected)).toBe(false);
+});
 
 async function installPreview(page: Page) {
   await page.addInitScript(() => { localStorage.setItem("nanobot.locale", "en"); });
@@ -173,7 +223,6 @@ test("blocked goal, goal cancellation, and long goal summaries stay readable acr
       const body = dialog.locator(".goal-island-body");
       await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
       expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-      // Emit a live goal event without an outside pointer click dismissing the open panel.
       await page.getByRole("button", { name: "Block goal" }).evaluate(button => (button as HTMLButtonElement).click());
       await expect(page.getByRole("status", { name: "Blocked: Waiting for a workspace permission decision." })).toBeVisible();
       await expect.poll(() => body.evaluate(el => el.scrollTop)).toBe(0);
@@ -391,7 +440,6 @@ for (const dark of [false, true]) {
         await expect(dialog.locator(".goal-island-reason p")).toHaveText("Waiting for a workspace permission decision.");
         const reasonColor = await dialog.locator(".goal-island-reason p").evaluate(el => getComputedStyle(el).color);
         expect(await dialog.locator(".goal-island-status-icon").evaluate(el => getComputedStyle(el).color)).toBe(reasonColor);
-        // The footer popover opens above its trigger, over the mobile text field.
         if (footerGoal) await goalTrigger.click();
         else await page.getByRole("textbox").click();
         await expect(dialog).not.toBeVisible();
@@ -547,7 +595,6 @@ test("goal notch follows workbench pane, collapses smoothly across widths, and r
         const compact = await trigger.boundingBox();
         await trigger.click();
         if (width < 768) {
-          // The mobile goal is a popover above the composer, not a morphing header notch.
           const details = page.getByRole("dialog", { name: "Goal", exact: true });
           await expect(details).toBeVisible();
           await page.keyboard.press("Escape");
@@ -566,7 +613,6 @@ test("goal notch follows workbench pane, collapses smoothly across widths, and r
           await panel.evaluate(el => { for (const animation of el.getAnimations({ subtree: true })) animation.currentTime = 120; });
           const surface = panel.locator(":scope > .goal-island-surface");
           const middle = await surface.boundingBox();
-          // The visual notch shrinks, not the laid-out surface under its scrollable document.
           const layout = await surface.evaluate(el => ({ width: el.clientWidth, height: el.clientHeight }));
           expect(Math.abs(layout.width - expanded!.width)).toBeLessThan(1);
           expect(Math.abs(layout.height - expanded!.height)).toBeLessThan(1);
@@ -628,4 +674,69 @@ test("goal notch follows workbench pane, collapses smoothly across widths, and r
       await page.close();
     }
   }
+});
+
+test("keeps the hero composer centered and fades the overview panel out during hero-to-conversation transitions", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installArchiveCatalog(page);
+  await page.route("**/api/sessions/*/webui-thread?*", route => route.fulfill({ json: {
+    schemaVersion: 3,
+    projection: "events",
+    page: { user_message_offset: 0, has_more_before: false, has_more_after: false, history_generation: "g" },
+    events: [
+      { event: "user_message", chat_id: "sample-0", projection_id: "p1", turn_id: "t1", starts_turn: true, text: "Review the outline" },
+      { event: "message", chat_id: "sample-0", projection_id: "a1", turn_id: "t1", text: "Outline looks solid." },
+    ],
+  } }));
+  await page.goto("/#/overview");
+  await expect(page.getByTestId("mission-control-glass-panel")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+
+  const composer = page.locator("[data-active-composer] .thread-composer-surface");
+  const startBox = (await composer.boundingBox())!;
+  const startCenterX = startBox.x + startBox.width / 2;
+
+  const pause = await page.addStyleTag({ content: `
+    :root::view-transition-group(session-composer),
+    :root[data-session-transition][data-session-hero]::view-transition-old(session-overview-panel) {
+      animation-play-state: paused !important;
+      animation-delay: -60ms !important;
+    }
+  ` });
+
+  await page.getByRole("button", { name: "Review the outline", exact: true }).click();
+
+  await page.waitForFunction(() => getComputedStyle(document.documentElement,
+    "::view-transition-group(session-composer)").transform !== "none");
+  const snapshot = await page.evaluate(() => {
+    const image = getComputedStyle(document.documentElement, "::view-transition-new(session-composer)");
+    const composerGroup = getComputedStyle(document.documentElement, "::view-transition-group(session-composer)");
+    const overviewOld = getComputedStyle(document.documentElement, "::view-transition-old(session-overview-panel)");
+    const matrix = new DOMMatrix(composerGroup.transform);
+    const width = Number.parseFloat(composerGroup.width);
+    return {
+      objectPosition: image.objectPosition,
+      oldForm: getComputedStyle(document.documentElement, "::view-transition-old(session-composer)").display,
+      centerX: matrix.m41 + width / 2,
+      y: matrix.m42,
+      overviewAnimation: overviewOld.animationName,
+      overviewOpacity: Number.parseFloat(overviewOld.opacity),
+    };
+  });
+
+  expect(snapshot.objectPosition).toBe("50% 0%");
+  expect(snapshot.oldForm).toBe("none");
+  expect(Math.abs(snapshot.centerX - startCenterX)).toBeLessThan(3);
+  expect(snapshot.y).toBeGreaterThan(startBox.y);
+  expect(snapshot.overviewAnimation).toBe("session-overview-out");
+  expect(snapshot.overviewOpacity).toBeGreaterThan(0);
+  expect(snapshot.overviewOpacity).toBeLessThan(1);
+
+  await pause.evaluate(style => { style.textContent = ""; });
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-session-transition"))).toBe(false);
+
+  // Return to Hero Overview and verify transition runs and cleans up.
+  await page.getByTestId("topbar-overview-button").click();
+  await expect(page.getByTestId("mission-control-glass-panel")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute("data-session-transition"))).toBe(false);
 });

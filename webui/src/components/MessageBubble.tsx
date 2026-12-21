@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -24,7 +25,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { DisclosureContent } from "@/components/ui/disclosure";
 import { LoadingRing } from "@/components/ui/loading-ring";
-import { MOTION_SPRINGS } from "@/components/ui/motion-presets";
+import { MOTION_EASE } from "@/components/ui/motion-presets";
 import { BlurMorph, MorphCopyIcon, ShakeBox, useMotionAllowed } from "@/components/ui/motion-primitives";
 
 import { AttachmentTile } from "@/components/AttachmentTile";
@@ -63,7 +64,6 @@ import type {
   UIMediaAttachment,
   UIMessage,
   MessageDeliveryErrorKind,
-  MessageDeliveryStatus,
 } from "@/lib/types";
 
 interface MessageBubbleProps {
@@ -268,19 +268,16 @@ function deliveryErrorCopy(
   }
 }
 
-function UserDeliveryStatus({
-  status,
+function UserDeliveryFailure({
   errorKind,
   errorDetail,
 }: {
-  status: MessageDeliveryStatus | undefined;
   errorKind: MessageDeliveryErrorKind | undefined;
   errorDetail?: string;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const escapeFocus = useOverlayEscapeFocus();
-  if (status !== "failed") return null;
 
   if (errorDetail === "temporary_chat_command_rejected") {
     return <span role="alert" className="text-[12px] text-destructive">{t("errors.turnRejected.temporaryCommand")}</span>;
@@ -339,12 +336,16 @@ function UserDeliveryStatus({
   );
 }
 
-export function MessageBubble({
+const EMPTY_CLI_APPS: CliAppInfo[] = [];
+const EMPTY_MCP_PRESETS: McpPresetInfo[] = [];
+const EMPTY_SLASH_COMMANDS: SlashCommand[] = [];
+
+export const MessageBubble = memo(function MessageBubble({
   message,
   temporary = false,
-  cliApps = [],
-  mcpPresets = [],
-  slashCommands = [],
+  cliApps = EMPTY_CLI_APPS,
+  mcpPresets = EMPTY_MCP_PRESETS,
+  slashCommands = EMPTY_SLASH_COMMANDS,
   onOpenFilePreview,
   contextMenu,
   editor,
@@ -420,7 +421,7 @@ export function MessageBubble({
       <span
         aria-hidden="true"
         data-sending-indicator
-        className="user-message-sending-indicator pointer-events-none absolute right-full top-1/2 mr-2 -translate-y-1/2 text-muted-foreground/65"
+        className="user-message-sending-indicator pointer-events-none text-muted-foreground/65"
       >
         <LoadingRing className="size-3.5" strokeWidth="2.4" />
       </span>
@@ -493,8 +494,7 @@ export function MessageBubble({
         ) : null}
         {isFailed ? (
           <ShakeBox trigger={isFailed} className="flex min-h-6 items-center justify-end gap-1.5 text-muted-foreground">
-            <UserDeliveryStatus
-              status={message.deliveryStatus}
+            <UserDeliveryFailure
               errorKind={message.deliveryErrorKind}
               errorDetail={message.deliveryErrorDetail}
             />
@@ -504,9 +504,9 @@ export function MessageBubble({
     );
     return launchedLive && motionAllowed ? (
       <m.div
-        initial={{ opacity: 0, y: 14, scale: 0.965 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={MOTION_SPRINGS.smooth}
+        initial={{ y: 6, scale: 0.985 }}
+        animate={{ y: 0, scale: 1 }}
+        transition={{ duration: 0.14, ease: MOTION_EASE }}
         className={userStackClassName}
       >
         {userStackChildren}
@@ -525,7 +525,7 @@ export function MessageBubble({
       onOpenFilePreview={onOpenFilePreview}
     />
   );
-}
+});
 
 function AssistantMessageBody({
   message,
@@ -584,7 +584,6 @@ function AssistantMessageBody({
                 streamingPaced={!!message.isStreaming}
               />
             ) : (
-              /* A mode switch rebuilds Streamdown's subtree and moves the scroll anchor. */
               <MarkdownText
                 streaming={!!message.isStreaming}
                 preserveStreamingLayout
@@ -693,7 +692,6 @@ function UserTextBubble({
       if (fullTextHeight <= 0) return;
 
       const naturalBubbleHeight = fullTextHeight + normalPaddingY;
-      // Only bubbles taller than the minimum collapse threshold can ever change state on viewport height changes.
       syncViewportWatch(naturalBubbleHeight > MIN_USER_MESSAGE_COLLAPSE_THRESHOLD_PX);
       const collapseThreshold = Math.max(
         MIN_USER_MESSAGE_COLLAPSE_THRESHOLD_PX,

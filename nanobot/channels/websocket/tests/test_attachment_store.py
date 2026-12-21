@@ -12,8 +12,8 @@ from PIL import Image
 from nanobot.channels.websocket.attachment_policy import MAX_VIDEO_BYTES, AttachmentIngressLimits
 from nanobot.channels.websocket.attachment_store import AttachmentStore, AttachmentUploadError
 from nanobot.session.manager import SessionManager
-from nanobot.utils.image_dimensions import read_image_dimensions
 from nanobot.utils.media_decode import save_base64_data_url
+from nanobot.utils.media_metadata import read_media_dimensions
 
 
 async def chunks(raw: bytes):
@@ -25,8 +25,16 @@ async def upload(store, raw=b"attachment", owner="owner", mime="image/png", **kw
     return await store.upload(chunks(raw), owner=owner, mime=mime, size=len(raw), **kwargs)
 
 
+async def test_webm_upload_records_video_display_dimensions(tmp_path):
+    # Segment of unknown length, Tracks, TrackEntry, Video, PixelWidth and PixelHeight.
+    raw = bytes.fromhex("1a45dfa3 80 18538067 ff 1654ae6b 8c ae 8a e0 88 b0 82 0280 ba 82 0168")
+    store = AttachmentStore(tmp_path)
+    ref = await upload(store, raw, mime="video/webm")
+    path, = store.commit([ref], owner="owner")
+    assert read_media_dimensions(Path(path)) == (640, 360)
+
+
 async def test_upload_layout_orientation_and_session_persistence(tmp_path):
-    # Records EXIF-oriented dimensions before commit.
     orient_dir = tmp_path / "orient"
     orient_dir.mkdir()
     store = AttachmentStore(orient_dir)
@@ -36,9 +44,8 @@ async def test_upload_layout_orientation_and_session_persistence(tmp_path):
     Image.new("RGB", (19, 37)).save(raw_img, format="JPEG", exif=exif)
     ref = await upload(store, raw_img.getvalue(), mime="image/jpeg")
     path, = store.commit([ref], owner="owner")
-    assert read_image_dimensions(Path(path)) == (37, 19)
+    assert read_media_dimensions(Path(path)) == (37, 19)
 
-    # Binary larger than WebSocket limit preserves layout and survives store.clear() after commit.
     large_dir = tmp_path / "large"
     large_dir.mkdir()
     raw = b"x" * (1024 * 1024 + 1)
@@ -55,7 +62,6 @@ async def test_upload_layout_orientation_and_session_persistence(tmp_path):
     with pytest.raises(AttachmentUploadError):
         large_store.resolve([large_ref], owner="owner")
 
-    # Document and video filename layouts match legacy save_base64_data_url behavior.
     layout_cases = [
         ("application/pdf", "../../report.pdf", r"[0-9a-f]{12}_.+\.pdf"),
         ("video/webm", "ignored.webm", r"[0-9a-f]{12}\.webm"),
@@ -76,7 +82,6 @@ async def test_upload_layout_orientation_and_session_persistence(tmp_path):
         assert legacy is not None
         assert case_path.name[12:] == Path(legacy).name[12:], mime
 
-    # Committed paths persist as session media metadata without leaking upload references.
     media_store = AttachmentStore(tmp_path / "session_media")
     reference = await upload(media_store)
     committed_paths = media_store.commit([reference], owner="owner")
@@ -95,7 +100,6 @@ async def test_upload_layout_orientation_and_session_persistence(tmp_path):
 
 
 async def test_commit_atomicity_and_batch_limits(tmp_path):
-    # Ownership, unknown, duplicate, and traversal refs fail atomically without consuming valid refs.
     atomic_dir = tmp_path / "atomic"
     atomic_dir.mkdir()
     store = AttachmentStore(atomic_dir)
@@ -110,7 +114,6 @@ async def test_commit_atomicity_and_batch_limits(tmp_path):
             store.commit(references, owner=owner)
     assert len(store.resolve([ref], owner="owner")) == 1
 
-    # Batch size and count limit rejections leave all references retryable and clearable.
     batch_dir = tmp_path / "batch"
     batch_dir.mkdir()
     batch_store = AttachmentStore(batch_dir, limits=AttachmentIngressLimits(
@@ -129,7 +132,6 @@ async def test_commit_atomicity_and_batch_limits(tmp_path):
 
 
 async def test_upload_validation_and_body_length_cleanup(tmp_path):
-    # Metadata rejections fail before consuming the request body stream.
     meta_dir = tmp_path / "meta"
     meta_dir.mkdir()
     store = AttachmentStore(meta_dir)
@@ -148,7 +150,6 @@ async def test_upload_validation_and_body_length_cleanup(tmp_path):
             await store.upload(unread(), owner=owner, mime=mime, size=size)
     assert not [path for path in meta_dir.rglob("*") if path.is_file()]
 
-    # Oversized video rejection explains exact byte and MiB limit before reading body.
     video_dir = tmp_path / "video_limit"
     video_dir.mkdir()
     with pytest.raises(AttachmentUploadError) as error:
@@ -159,7 +160,6 @@ async def test_upload_validation_and_body_length_cleanup(tmp_path):
     assert "20,971,521" in str(error.value)
     assert not list(video_dir.iterdir())
 
-    # Body length mismatch (too long or too short) cleans file and releases capacity.
     for size, raw in [(4, b"12345"), (6, b"12345")]:
         case_dir = tmp_path / f"length_{size}"
         case_dir.mkdir()
@@ -171,7 +171,6 @@ async def test_upload_validation_and_body_length_cleanup(tmp_path):
 
 
 async def test_upload_inflight_cancellation_and_timeouts(tmp_path):
-    # In-flight upload reserves capacity and releases it cleanly upon cancellation.
     cancel_dir = tmp_path / "cancel"
     cancel_dir.mkdir()
     cancel_store = AttachmentStore(cancel_dir, max_pending_bytes=10)
@@ -192,7 +191,6 @@ async def test_upload_inflight_cancellation_and_timeouts(tmp_path):
     assert not [path for path in cancel_dir.rglob("*") if path.is_file()]
     assert await upload(cancel_store, b"1234567890")
 
-    # Overall upload timeout cleans partial upload.
     timeout_dir = tmp_path / "timeout"
     timeout_dir.mkdir()
     timeout_store = AttachmentStore(timeout_dir, upload_timeout=0.01)
@@ -205,7 +203,6 @@ async def test_upload_inflight_cancellation_and_timeouts(tmp_path):
         await timeout_store.upload(partial_stall(), owner="owner", mime="image/png", size=2)
     assert not [path for path in timeout_dir.rglob("*") if path.is_file()]
 
-    # Progressing upload can outlast idle timeout.
     progress_dir = tmp_path / "progress"
     progress_dir.mkdir()
     progress_store = AttachmentStore(progress_dir, upload_timeout=1, upload_idle_timeout=.1)
@@ -218,7 +215,6 @@ async def test_upload_inflight_cancellation_and_timeouts(tmp_path):
     ref = await progress_store.upload(steady(), owner="owner", mime="image/png", size=3)
     assert Path(progress_store.commit([ref], owner="owner")[0]).read_bytes() == b"xxx"
 
-    # Stalled upload hits idle timeout and releases file and capacity.
     idle_dir = tmp_path / "idle"
     idle_dir.mkdir()
     idle_store = AttachmentStore(
@@ -239,7 +235,6 @@ async def test_upload_inflight_cancellation_and_timeouts(tmp_path):
 async def test_lifecycle_prune_restart_and_disconnect_cleanup(tmp_path, monkeypatch):
     import nanobot.channels.websocket.attachment_store as module
 
-    # TTL expiry prunes staged files while preserving committed files.
     expiry_dir = tmp_path / "expiry"
     expiry_dir.mkdir()
     with monkeypatch.context() as mp:
@@ -256,7 +251,6 @@ async def test_lifecycle_prune_restart_and_disconnect_cleanup(tmp_path, monkeypa
         with pytest.raises(AttachmentUploadError):
             store.resolve([staged], owner="owner")
 
-    # Restart prunes expired crash-journal remnants without touching committed media.
     restart_dir = tmp_path / "restart"
     restart_dir.mkdir()
     first = AttachmentStore(restart_dir)
@@ -273,7 +267,6 @@ async def test_lifecycle_prune_restart_and_disconnect_cleanup(tmp_path, monkeypa
     assert not marker.exists()
     assert keep.read_bytes() == b"attachment"
 
-    # Owner disconnect releases staged capacity while preserving commits.
     disconnect_dir = tmp_path / "disconnect"
     disconnect_dir.mkdir()
     disconnect_store = AttachmentStore(disconnect_dir, max_pending=1)
@@ -290,7 +283,6 @@ async def test_lifecycle_prune_restart_and_disconnect_cleanup(tmp_path, monkeypa
 async def test_filename_collision_preserves_existing_files_and_markers(tmp_path, monkeypatch):
     import nanobot.channels.websocket.attachment_store as module
 
-    # Colliding with an existing committed/external file never unlinks it.
     existing_dir = tmp_path / "existing"
     existing_dir.mkdir()
     existing = existing_dir / "existing.png"
@@ -301,7 +293,6 @@ async def test_filename_collision_preserves_existing_files_and_markers(tmp_path,
             await upload(AttachmentStore(existing_dir))
     assert existing.read_bytes() == b"keep"
 
-    # Colliding with another upload preserves both the file and its crash marker.
     marker_dir = tmp_path / "marker"
     marker_dir.mkdir()
     store = AttachmentStore(marker_dir)

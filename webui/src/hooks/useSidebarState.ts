@@ -108,6 +108,16 @@ function pruneMissingSessions(
   sessions: readonly ChatSummary[],
 ): SidebarStatePayload {
   const valid = new Set(sessions.map((session) => session.key));
+  const missingInList = (keys: string[]) => keys.some((key) => !valid.has(key));
+  const missingInMap = (map: Record<string, unknown>) => Object.keys(map).some((key) => !valid.has(key));
+  if (
+    !missingInList(state.pinned_keys)
+    && !missingInList(state.session_order)
+    && !missingInMap(state.title_overrides)
+    && !missingInMap(state.tags_by_key)
+  ) {
+    return state;
+  }
   const filterKeys = (keys: string[]) => keys.filter((key) => valid.has(key));
   const filterMap = <T,>(map: Record<string, T>): Record<string, T> => {
     const out: Record<string, T> = {};
@@ -175,8 +185,6 @@ export function useSidebarState(
   tokenRef.current = token;
   const publish = useCallback((next: SidebarStatePayload) => {
     stateRef.current = next;
-    // Overlay unacknowledged intent for display only. Preference writes still
-    // start from the base snapshot and never persist a queued rename early.
     let visible = next;
     if (activeRename.current) visible = withTitleOverride(visible, activeRename.current.key, activeRename.current.title);
     for (const rename of renames.current) visible = withTitleOverride(visible, rename.key, rename.title);
@@ -199,15 +207,12 @@ export function useSidebarState(
       } catch (error) {
         if (unmountedRef.current || loadedRef.current || generation !== loadGeneration.current) return;
         setLoadError(error instanceof Error ? error.message : String(error));
-        // A failed read is not an empty store. Keep writes blocked until a
-        // retry can load the saved state, including after gateway restarts.
         if (attempt < SIDEBAR_LOAD_MAX_AUTO_RETRIES) {
           loadRetryTimer.current = setTimeout(() => {
             loadRetryTimer.current = undefined;
             load(attempt + 1);
           }, SIDEBAR_LOAD_RETRY_DELAY_MS);
         } else {
-          // Stop infinite polling and exit skeleton while keeping writes blocked.
           setLoading(false);
         }
       }
@@ -252,7 +257,6 @@ export function useSidebarState(
     while (connectionOpenRef.current && (dirty.current || renames.current.length)) {
       const rename = dirty.current ? undefined : renames.current.shift();
       activeRename.current = rename;
-      // Later edits wait for the next snapshot, not the write already in flight.
       const batch = [...confirmations.current];
       dirty.current = false;
       try {
@@ -292,7 +296,7 @@ export function useSidebarState(
               setSaveError(error instanceof Error ? error.message : String(error));
             }
           }
-          break; // Retry preferences with bounded backoff or on reconnect; never silently retry a rename.
+          break;
         }
       }
     }
@@ -327,7 +331,12 @@ export function useSidebarState(
         confirmation?.reject(new Error("Sidebar state is not loaded"));
         return;
       }
-      const next = normalizeSidebarState(updater(stateRef.current));
+      const raw = updater(stateRef.current);
+      if (raw === stateRef.current) {
+        confirmation?.resolve();
+        return;
+      }
+      const next = normalizeSidebarState(raw);
       if (sameState(next, stateRef.current)) {
         confirmation?.resolve();
         return;
@@ -387,7 +396,7 @@ export function useSidebarState(
 
   useEffect(() => {
     if (catalogLoaded && !loading) update(current => pruneMissingSessions(current, sessions));
-  }, [loading, sessions, catalogLoaded, state, update]);
+  }, [loading, sessions, catalogLoaded, update]);
 
   return { state, loading, loadError, retryLoad, saveError, retrySave, update, updateConfirmed, rename };
 }

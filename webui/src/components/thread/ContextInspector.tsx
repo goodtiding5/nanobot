@@ -21,7 +21,7 @@ export function preloadContextGraphScene(): Promise<void> {
 }
 
 const EMPTY_GRAPH: ContextGraph = { nodes: [], edges: [] };
-const surface = "context-inspector-surface select-none rounded-[20px] bg-card";
+const surface = "context-inspector-surface liquid-glass-modal select-none rounded-[20px]";
 
 function latestUsageSnapshot(snapshots: readonly ContextSnapshot[]) {
   for (let index = snapshots.length - 1; index >= 0; index -= 1) {
@@ -50,15 +50,12 @@ export function ContextInspector({ context, rounds, snapshots, onOpenFile, sideb
   useEffect(() => { setReplay(null); }, [epoch]);
   useEffect(() => {
     if (!replay || readyGraph !== replay.frames[replay.index].graph) return;
-    // Keep a shared timeline instead of adding rendering time to every step.
-    // Advance only after painting each snapshot, even when catching up.
     const remaining = replay.startedAt + (replay.index + 1) * replay.interval - performance.now();
     const timer = window.setTimeout(() => setReplay((current) => current && current.index + 1 < current.frames.length
       ? { ...current, index: current.index + 1 } : null), Math.max(0, remaining));
     return () => window.clearTimeout(timer);
   }, [replay, readyGraph]);
   const snapshot = replay ? replay.frames[replay.index] : snapshots.at(-1);
-  // The live graph advances before usage arrives; replay stays frame-local.
   const usageSnapshot = replay ? snapshot : latestUsageSnapshot(snapshots);
   const latestRound = rounds.at(-1);
   const tokens = usageSnapshot ? usageSnapshot.estimatedTokens ?? usageSnapshot.usage?.context_tokens ?? usageSnapshot.usage?.prompt_tokens : context?.contextTokens;
@@ -182,7 +179,6 @@ export function ContextInspector({ context, rounds, snapshots, onOpenFile, sideb
         setMeterHover(false);
         setMeterFocus(false);
         setMeterOpen(false);
-        // Scale by request count: our replay unit is a snapshot, not a graph edge.
         const stepsPerSecond = Math.min(20, Math.max(5, 0.5 * Math.sqrt(snapshots.length)));
         setReplay({ frames: [...snapshots], index: 0, startedAt: performance.now(), interval: 1000 / stepsPerSecond });
       }} />

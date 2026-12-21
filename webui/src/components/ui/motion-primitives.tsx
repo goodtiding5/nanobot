@@ -16,11 +16,9 @@ import {
   SHAKE_KEYFRAMES,
 } from "@/components/ui/motion-presets";
 
-/** Lazy-loads the Motion DOM feature bundle after first paint so entry JS stays lightweight. */
 export const loadMotionFeatures = () =>
   import("@/components/ui/motion-features").then((module) => module.default);
 
-/** True when interactive Motion transitions should animate (respects OS reduced-motion). */
 export function useMotionAllowed(): boolean {
   const reduced = useReducedMotion();
   return !reduced && !MotionGlobalConfig.skipAnimations;
@@ -35,10 +33,6 @@ interface BlurMorphProps {
   transition?: Transition;
 }
 
-/**
- * Crisp blur + scale + opacity crossfade for state labels, icons, and compact panels.
- * Falls back to a direct static wrapper when reduced motion is enabled.
- */
 export function BlurMorph({
   contentKey,
   children,
@@ -85,7 +79,6 @@ interface MorphCopyIconProps {
   className?: string;
 }
 
-/** Animated Copy/Clipboard <-> Check icon swap with crisp blur/scale confirmation. */
 export function MorphCopyIcon({
   copied,
   icon: IdleIcon = Copy,
@@ -119,15 +112,10 @@ function parseNumericValue(value: number | string): number | null {
 
 interface RollingNumberProps {
   value: number | string;
-  /** Optional explicit numeric value to decide up/down roll direction for formatted strings like "1.4M". */
   numericValue?: number;
   className?: string;
 }
 
-/**
- * Digit-by-digit vertically rolling numeric readout with tabular alignment and zero
- * horizontal jitter. Preserves exact single-copy textContent for screen readers and tests.
- */
 export function RollingNumber({ value, numericValue, className }: RollingNumberProps) {
   const allowed = useMotionAllowed();
   const display = String(value);
@@ -173,7 +161,7 @@ export function RollingNumber({ value, numericValue, className }: RollingNumberP
             key={slotKey}
             className="relative inline-flex overflow-hidden align-baseline"
           >
-            <AnimatePresence mode="popLayout" initial={false}>
+            <AnimatePresence initial={false}>
               <m.span
                 key={char}
                 initial={{
@@ -183,9 +171,12 @@ export function RollingNumber({ value, numericValue, className }: RollingNumberP
                 }}
                 animate={{ y: "0%", opacity: 1, filter: "blur(0px)" }}
                 exit={{
+                  position: "absolute",
+                  inset: 0,
                   y: direction > 0 ? "-80%" : "80%",
                   opacity: 0,
                   filter: "blur(1.5px)",
+                  pointerEvents: "none",
                 }}
                 transition={MOTION_SPRINGS.snappy}
                 className="inline-block"
@@ -207,10 +198,6 @@ interface AnimatedPresencePanelProps {
   innerClassName?: string;
 }
 
-/**
- * Smooth height + opacity + slight y reveal for conditional forms, alerts, and sections.
- * Unmounts cleanly when closed; skips animation when reduced motion is active.
- */
 export function AnimatedPresencePanel({
   open,
   children,
@@ -239,13 +226,11 @@ export function AnimatedPresencePanel({
 }
 
 interface ShakeBoxProps {
-  /** Incrementing counter or truthy error string/boolean that triggers a horizontal spring shake. */
   trigger: number | string | boolean | null | undefined;
   children: ReactNode;
   className?: string;
 }
 
-/** Tactile horizontal shake container for invalid OTP codes, blocked saves, and form errors. */
 export function ShakeBox({ trigger, children, className }: ShakeBoxProps) {
   const allowed = useMotionAllowed();
   const boxRef = useRef<HTMLDivElement>(null);
@@ -279,7 +264,6 @@ interface SegmentedHighlightProps {
   transition?: Transition;
 }
 
-/** Shared-element sliding pill or underline highlight backed by Motion spring layoutId. */
 export function SegmentedHighlight({
   layoutId,
   className,
@@ -306,7 +290,6 @@ interface SlideSwapProps {
   className?: string;
 }
 
-/** Directional horizontal slide + subtle blur crossfade for stepped wizards, tabs, and calendars. */
 export function SlideSwap({
   contentKey,
   direction = 1,

@@ -1,5 +1,53 @@
 import { expect, test } from "@playwright/test";
 
+test("the collapsed task dock leaves room for descenders in the running count", async ({ page }) => {
+  await page.goto("/browser/fixture.html?case=composer-action&tasks");
+  const label = page.getByTestId("subagent-dock-live").getByText("Running: 2");
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await label.evaluate(async node => {
+      await document.fonts.ready;
+      return node.scrollHeight - node.clientHeight;
+    })).toBe(0);
+  }
+});
+
+test("task hover and keyboard focus stay on the title or stop control, never the whole row", async ({ page }) => {
+  await page.goto("/browser/fixture.html?case=composer-action&tasks");
+  await page.getByTestId("subagent-task-dock-trigger").click();
+  const row = page.getByTestId("subagent-task-tree").getByRole("listitem").last();
+  const title = row.getByRole("button").first();
+  const stop = row.getByRole("button").last();
+  const arrow = title.locator('[data-icon="chevron-right"]');
+  const clear = "rgba(0, 0, 0, 0)";
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await title.hover({ trial: true });
+    await page.mouse.move(0, 0);
+    const idleColor = await stop.evaluate(node => getComputedStyle(node).color);
+    const label = title.getByText(/^Compare the published/);
+    const before = await label.boundingBox();
+    await title.hover();
+    await expect(row).toHaveCSS("background-color", clear);
+    await expect(title).toHaveCSS("background-color", clear);
+    await expect(arrow).toHaveCSS("opacity", "1");
+    expect(await label.boundingBox()).toEqual(before);
+    await expect(stop).toHaveCSS("color", idleColor);
+    await stop.hover();
+    await expect(arrow).toHaveCSS("opacity", "0");
+    await expect(stop).toHaveCSS("background-color", clear);
+    await expect(stop).not.toHaveCSS("color", idleColor);
+    await expect(row).toHaveCSS("background-color", clear);
+    await page.mouse.move(0, 0);
+    await title.press("Tab");
+    await expect(stop).toBeFocused();
+    await expect(row).toHaveCSS("background-color", clear);
+    await expect(stop).not.toHaveCSS("box-shadow", "none");
+  }
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(stop).toHaveCSS("outline-style", "solid");
+});
+
 test("IME confirmation Enter commits to the draft; the next Enter sends", async ({ page }) => {
   await page.goto("/browser/fixture.html?case=composer-action&paths");
   const draft = page.getByRole("textbox");
@@ -7,7 +55,6 @@ test("IME confirmation Enter commits to the draft; the next Enter sends", async 
   await draft.dispatchEvent("compositionstart");
   await page.keyboard.insertText("asdasd");
   await draft.dispatchEvent("compositionend", { data: "asdasd" });
-  // WebKit can deliver the IME's Enter after compositionend, with only keyCode 229 left.
   const allowed = await draft.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", {
     key: "Enter", code: "Enter", keyCode: 229, isComposing: false, bubbles: true, cancelable: true,
   })));
@@ -58,7 +105,6 @@ test("missing model setup keeps draft, animates setup feedback across motion mod
       const form = page.locator("form");
       const bounds = await form.evaluate(el => el.getBoundingClientRect().toJSON());
       const baselineBorder = await pill.evaluate(el => getComputedStyle(el).borderTopColor);
-      // Sample the rendered keyframes without racing the browser's animation clock.
       await page.addStyleTag({ content: "[data-needs-setup] { animation-play-state: paused !important; }" });
       await draft.press("Enter");
       const frames = await pill.evaluate(el => {
@@ -95,7 +141,6 @@ test("missing model setup keeps draft, animates setup feedback across motion mod
       await expect(voice).toBeVisible();
       await page.evaluate(async () => { await document.fonts.ready; });
       await voice.hover();
-      // Compact controls can be visible before the footer's padding finishes transitioning.
       await expect(composer).toHaveAttribute("data-compact-controls", "true");
       const footer = composer.locator(".thread-composer-footer");
       await expect.poll(() => footer.evaluate((element) => element.getAnimations().some((animation) =>
@@ -132,7 +177,6 @@ test("composer edge presses and action crossfades preserve alignment across widt
             const bounds = (await action.boundingBox())!;
             await page.mouse.move(bounds.x + bounds.width - 0.5, bounds.y + bounds.height / 2);
             await page.mouse.down();
-            // Let the press animation settle before releasing at the same edge point.
             await page.waitForTimeout(200);
             await page.mouse.up();
             await expect(page.getByLabel("Execution status")).toHaveText(status);
@@ -165,7 +209,6 @@ test("composer edge presses and action crossfades preserve alignment across widt
           const send = action.locator('[data-action-icon="send"]');
           await expect(send).toHaveCSS("opacity", "0");
           const capture = await send.evaluateHandle((icon) => {
-            // Sample the real transition at activation, before a test round trip can outlast it.
             const sample = { opacity: 0 };
             const observer = new MutationObserver(() => {
               if (!icon.hasAttribute("data-active")) return;

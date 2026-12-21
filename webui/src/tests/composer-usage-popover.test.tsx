@@ -76,15 +76,13 @@ describe("Context sidebar", () => {
     expect(screen.getByRole("complementary")).toBe(sidebar);
     expect(within(sidebar).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "10");
     expect(within(footer).getByTestId("composer-context-usage")).toHaveAttribute("aria-expanded", "true");
-    // happy-dom has no CSS timeline; model the real surface exit for this interruption.
     let finishExit!: () => void;
     const finished = new Promise<void>((resolve) => { finishExit = resolve; });
     Object.defineProperty(sidebar, "getAnimations", { value: vi.fn(() => [{ finished }]) });
     await user.click(within(footer).getByTestId("composer-context-usage"));
     expect(sidebar).toBeInTheDocument();
     expect(sidebar).toHaveAttribute("inert");
-    expect(sidebar.style.getPropertyValue("--file-preview-slot-width")).toBe("0px");
-    // Reopening during exit retains the graph instead of remounting it.
+    expect(sidebar.style.getPropertyValue("--file-preview-slot-width")).toBe("420px");
     await user.click(within(footer).getByTestId("composer-context-usage"));
     expect(screen.getByRole("complementary")).toBe(sidebar);
     await user.click(within(footer).getByTestId("composer-context-usage"));

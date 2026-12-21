@@ -30,6 +30,7 @@ import { ThreadLoadingSkeleton } from "@/components/thread/ThreadLoadingSkeleton
 import { PersistentToast, ThreadToastViewport, ToastProvider, useToast } from "@/components/ui/toast";
 import { modelFailureLine } from "@/lib/model-request-failure";
 import type { ThreadViewportHandle } from "@/components/thread/ThreadViewport";
+import { ThreadThemeScene } from "@/components/thread/ThreadThemeScene";
 import { WelcomeThreadViewport } from "@/components/thread/WelcomeThreadViewport";
 import { ExecSessionCommandsContext } from "@/components/thread/activity/exec-session-context";
 import type { FilePreviewStore } from "@/hooks/useFilePreviewState";
@@ -328,7 +329,6 @@ function ThreadShellContent({
   }, [hasAppMentions, requestMentionCatalogs]);
   const { composerContextUsage, composerRoundUsage, contextGraphSnapshots, hasHistory } = useThreadUsage(stream);
   const currentGoalState = session && messagesReady ? goalState : undefined;
-  // Recovery decisions gate queued input, not the ledger-owned run state.
   const recoveryNeedsDecision = !channelSession && (recoveryState?.status === "awaiting_user"
     || recoveryState?.status === "failed");
   const submittedViewportTurnId = submittedViewportTurn?.chatId === chatId
@@ -365,15 +365,16 @@ function ThreadShellContent({
   }, [booting, cancelOpeningMessage, heroScrollToTopSignal, session]);
   const availableSlashCommands = useThreadSlashCommands(temporary, channelSession);
 
-  // Keep the preview out of history and the run ledger until the gateway assigns its chat.
   const opening = !session && !openingHistoryKey && openingMessage?.draftKey === draftKey;
   const landingChat = !!chatId && chatId === landingChatId;
   const firstPrompt = opening || landingChat ? openingMessage?.prompt : undefined;
   const viewportMessages = useMemo(() => firstPrompt ? [firstPrompt] : displayMessages, [firstPrompt, displayMessages]);
   const initialHistoryFailed = Boolean((session || openingHistoryKey) && historyError && viewportMessages.length === 0 && !initialHistoryLoading);
-  const showHeroComposer = viewportMessages.length === 0 && !initialHistoryLoading && !initialHistoryFailed;
+  // During a navigation snapshot the stream can still contain the previous topic's messages.
+  const showHeroComposer = !session && !openingHistoryKey
+    ? !firstPrompt
+    : viewportMessages.length === 0 && !initialHistoryLoading && !initialHistoryFailed;
   const composerVariant = showHeroComposer ? emptyComposerVariant : "thread";
-  // Hide the picker through the first-send handoff, before the saved session row arrives.
   const projectLocked = !session ? booting : session.projectLocked !== false
     || pendingFirstTargetChatId === chatId || pendingFirstMessage?.chatId === chatId
     || (messagesReady && messages.some(row => row.role === "user" && row.deliveryStatus !== "failed"));
@@ -480,6 +481,12 @@ function ThreadShellContent({
 
   const subagentsEnabled = !temporary && !!session?.key.startsWith("websocket:") && webuiCapabilities.includes("webui.subagents.v1");
   const hasSubagentDockTasks = subagentsEnabled && Boolean(subagentContext?.available && subagentContext.tasks.length > 0);
+  // Assigning the first chat ID transfers the same draft. Every other switch needs a clean form.
+  const [form, setForm] = useState({ draftKey, id: 0 });
+  if (form.draftKey !== draftKey) {
+    const assigned = landingChat && openingMessage?.draftKey === form.draftKey;
+    setForm({ draftKey, id: assigned ? form.id : form.id + 1 });
+  }
   const composer = (renderContextUsage: ComposerUsageControl | undefined) => (
     <ShakeBox
       trigger={restoreRevision}
@@ -491,7 +498,7 @@ function ThreadShellContent({
         </Suspense>
       ) : null}
       <ThreadComposer
-        key={session ? `${draftKey}:${restoreRevision}` : draftKey}
+        key={`${form.id}:${restoreRevision}`}
         draftKey={draftKey}
         draftStore={activeDraftStore}
         persistDraft={persistDraft}
@@ -509,6 +516,7 @@ function ThreadShellContent({
         {...modelControls}
         renderContextUsage={renderContextUsage}
         variant={session || openingHistoryKey || firstPrompt ? composerVariant : "hero"}
+        withOverview={Boolean(heroBelowComposer && showHeroComposer)}
         surfaceRef={setComposerSurface}
         slashCommands={availableSlashCommands}
         onMentionSearch={requestMentionCatalogs}
@@ -644,8 +652,6 @@ function ThreadShellContent({
     return resolved ? { ...resolved, navigable: resolved.navigable && Boolean(onSelectSession) } : null;
   }, [onSelectSession, session, sessions]);
 
-  // Fetch the viewport in parallel with history, but don't replace a live
-  // loading skeleton with a second copy when the code arrives first.
   const waitingForHistory = initialHistoryLoading && viewportMessages.length === 0;
   const [coldStart, setColdStart] = useState(waitingForHistory);
   if (coldStart && !waitingForHistory) setColdStart(false);
@@ -711,15 +717,18 @@ function ThreadShellContent({
       emptyState={viewportMessages.length ? <ThreadLoadingSkeleton /> : emptyState}
       composer={inlineComposerHost}
       belowComposer={showHeroComposer && !session && !openingHistoryKey ? heroBelowComposer : undefined}
-      scrollToTopSignal={heroScrollToTopSignal}
       initialLoading={!showHeroComposer}
       onComposerLayoutChange={alignSidebar}
     />
   );
 
+  const reading = !showHeroComposer || !inlineComposerHost;
   return (
     <SubagentTasksContext.Provider value={subagentsEnabled ? subagentContext : null}>
-    <section ref={setSidebarHost} data-preview-open={sidebarOpen || undefined} data-temporary-readonly={temporaryReadOnly || undefined} className="thread-preview-layout relative flex min-h-0 flex-1 overflow-hidden">
+    <section ref={setSidebarHost} data-preview-open={sidebarOpen || undefined} data-temporary-readonly={temporaryReadOnly || undefined}
+      data-thread-art={multiplePanes ? undefined : reading ? "reading" : "hero"}
+      className="thread-preview-layout relative flex min-h-0 flex-1 overflow-hidden">
+      {!multiplePanes && <ThreadThemeScene reading={reading} />}
       <div ref={setConversationElement} data-active-thread={composerActive ? "" : undefined} className={cn(
         "thread-conversation relative flex min-w-0 flex-1 flex-col overflow-hidden",
         headerPortalTarget === undefined && !hideHeader && "thread-workspace",

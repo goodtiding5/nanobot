@@ -3,7 +3,6 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 async function openPicker(page: Page, query = "") {
   await page.goto(`/browser/fixture.html?case=model-options${query}`);
   const badge = (name = "Default") => page.getByRole("button", { name, exact: true });
-  // Wait for the empty thread to move the composer into its welcome layout.
   await page.getByTestId("thread-welcome-layout").waitFor();
   const pill = badge().locator(".composer-model-pill");
   await expect(pill).toHaveCSS("background-image", "none");
@@ -89,8 +88,6 @@ async function expectCenteredModelPill(button: Locator) {
       alignedWithPrimary: primaryDiff,
     };
   });
-  // Keep the leading logo concentric with the pill's left semicircle and give
-  // the shorter text cap slightly more breathing room on the trailing end.
   expect(Math.abs(start - top)).toBeLessThan(0.5);
   expect(end - start).toBeCloseTo(4, 0);
   expect(Math.abs(logoY)).toBeLessThan(0.5);
@@ -111,6 +108,7 @@ async function settle(dialog: Locator) {
 
 async function levelPoint(level: Locator) {
   await expect(level).toContainClass("thinking-level");
+  await level.scrollIntoViewIfNeeded();
   const { x, y, width } = (await level.boundingBox())!;
   return { x: x + width / 2, y: y + 16 };
 }
@@ -157,7 +155,9 @@ for (const width of [390, 1280]) {
     await expect(summary).toHaveText("Balanced");
     await expect(fast).toHaveAttribute("aria-pressed", "false");
     if (width === 1280) {
-      await fast.focus();
+      await fast.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(fast).toBeFocused();
       await expect(page.getByRole("tooltip")).toContainText("Faster responses, increased usage.");
     }
   });
@@ -305,7 +305,6 @@ test("touch cancel restores the current mode, while a drag or tap commits on rel
     await touch("touchMove", end);
     await picker.expectPreview("Deep", "Balanced");
   };
-  // A tiny drag out of the top edge can synthesize a click back on the starting level.
   await touch("touchStart", { x: end.x, y: end.y - 14 });
   await touch("touchMove", { x: end.x, y: end.y - 27 });
   await touch("touchEnd");
@@ -315,6 +314,7 @@ test("touch cancel restores the current mode, while a drag or tap commits on rel
   await touch("touchCancel");
   await expect(picker.title).toHaveText("Balanced");
   await expect(mode("Balanced")).toHaveAttribute("aria-checked", "true");
+  await picker.expectCurrent("Balanced");
   await drag();
   await touch("touchEnd");
   await picker.expectList("Deep");
@@ -442,7 +442,6 @@ test("reopening at the exit boundary keeps focus on the new preset and its curre
   await page.setViewportSize({ width: 390, height: 440 });
   const picker = await openPicker(page, "&group=local&dark");
   const { dialog, selected } = picker;
-  // Reopen before the old surface can restore focus.
   await dialog.evaluate((closing) => {
     const observer = new MutationObserver(() => {
       if (closing.isConnected) return;
