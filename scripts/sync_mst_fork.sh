@@ -3,10 +3,10 @@
 #
 # Usage:
 #   scripts/sync_mst_fork.sh          # sync + test, do not push
-#   PUSH=1 scripts/sync_mst_fork.sh   # also push origin/feat/mst-integration
+#   PUSH=1 scripts/sync_mst_fork.sh   # also push origin/dev
 set -euo pipefail
 
-BRANCH="${MST_BRANCH:-feat/mst-integration}"
+BRANCH="${MST_BRANCH:-dev}"
 UPSTREAM_REMOTE="${UPSTREAM_REMOTE:-upstream}"
 UPSTREAM_BRANCH="${UPSTREAM_BRANCH:-main}"
 PUSH="${PUSH:-0}"

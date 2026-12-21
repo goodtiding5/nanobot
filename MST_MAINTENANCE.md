@@ -1,7 +1,7 @@
 # Maintaining the MST integration (fork branch)
 
 This repository is a personal fork of `HKUDS/nanobot`. The Meta-Search Tool
-(MST) integration is maintained here on `feat/mst-integration` rather than in
+(MST) integration is maintained here on `dev` rather than in
 core: upstream prefers MST as an independent integration because the built-in
 DDGS search already aggregates multiple engines and SearXNG covers metasearch.
 See https://github.com/HKUDS/nanobot/pull/5234 for the scope discussion.
@@ -23,7 +23,7 @@ wheels). Bump it here when MST ships a fix users need.
 ## Install from the fork
 
 ```bash
-pip install "git+https://github.com/goodtiding5/nanobot@feat/mst-integration#egg=nanobot-ai[mst]"
+pip install "git+https://github.com/goodtiding5/nanobot@dev#egg=nanobot-ai[mst]"
 # or, in an existing install:
 pip install 'nanobot-ai[mst]'   # then configure provider "mst"
 ```
@@ -35,12 +35,12 @@ installations that support it.
 ## Routine sync
 
 Run `scripts/sync_mst_fork.sh` from a clean tree. It fetches `upstream/main`,
-merges it into `feat/mst-integration` (merge commits, matching the branch
+merges it into `dev` (merge commits, matching the branch
 history), then runs the MST test suites and `ruff`.
 
 ```bash
 scripts/sync_mst_fork.sh            # sync + verify, do not push
-PUSH=1 scripts/sync_mst_fork.sh     # also push to origin/feat/mst-integration
+PUSH=1 scripts/sync_mst_fork.sh     # also push to origin/dev
 ```
 
 Expect conflicts mainly in these upstream-owned spots when upstream refactors
